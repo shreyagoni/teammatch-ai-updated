@@ -1,0 +1,23 @@
+{
+  "n_teams": 6000,
+  "test_size": 1200,
+  "models": {
+    "RandomForest": {
+      "r2": 0.872,
+      "mae": 2.874
+    },
+    "GradientBoosting": {
+      "r2": 0.8983,
+      "mae": 2.579
+    }
+  },
+  "best_model": "GradientBoosting",
+  "noise_std_in_labels": 3.0,
+  "matching_comparison": {
+    "random": 57.06,
+    "ml_model": 70.23,
+    "formula_only": 71.14
+  },
+  "ml_vs_random_improvement_pct": 23.1,
+  "note": "Labels are simulated (formula + noise). Comparison uses the noise-free formula."
+}
