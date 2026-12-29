@@ -4,6 +4,7 @@ Shows a login/register screen. After login, participants and organizers each get
 their own set of pages (defined with st.navigation, files live in pages/).
 """
 import streamlit as st
+import os
 
 import auth
 import db
@@ -13,6 +14,89 @@ from session import current_user, login, logout
 st.set_page_config(page_title="TeamMatch AI", page_icon="\U0001F680", layout="wide")
 ui.inject_css()
 db.init_db()
+
+
+def _secret(name):
+    """Read a deployment secret without requiring it in local development."""
+    value = os.environ.get(name)
+    if value:
+        return value
+    try:
+        return st.secrets.get(name, "")
+    except Exception:
+        return ""
+
+
+def _bootstrap_deployment_accounts():
+    """Create optional hosted demo accounts from private Streamlit secrets."""
+    accounts = [
+        ("TEAMMATCH_PARTICIPANT_USERNAME", "TEAMMATCH_PARTICIPANT_NAME",
+         "TEAMMATCH_PARTICIPANT_PASSWORD", "student"),
+        ("TEAMMATCH_ORGANIZER_USERNAME", "TEAMMATCH_ORGANIZER_NAME",
+         "TEAMMATCH_ORGANIZER_PASSWORD", "organizer"),
+    ]
+    organizer_id = None
+    for username_key, name_key, password_key, role in accounts:
+        username = _secret(username_key).strip().lower()
+        name = _secret(name_key).strip()
+        password = _secret(password_key)
+        if not username or not name or not password or db.get_user_by_username(username):
+            if role == "organizer" and username:
+                existing = db.get_user_by_username(username)
+                organizer_id = existing["id"] if existing else organizer_id
+            continue
+        created = db.create_user(username, name, auth.hash_password(password), role)
+        if role == "organizer":
+            organizer_id = created["id"]
+
+    # The committed demo event is owned by the hosted organizer account when
+    # one is configured, so it appears immediately in the organizer dashboard.
+    if organizer_id:
+        with db.connection() as conn:
+            conn.execute("UPDATE projects SET created_by = ? WHERE name = ?",
+                         (organizer_id, "Campus Hackathon 2026"))
+
+
+_bootstrap_deployment_accounts()
+
+
+def _ensure_builtin_demo_state():
+    """Make a fresh hosted instance start with the complete demo experience."""
+    from seed_demo import main as seed_demo
+    from matching.matcher import FormulaScorer, form_teams
+    from matching.projects import plan_projects
+
+    seed_demo()
+    organizer_username = _secret("TEAMMATCH_ORGANIZER_USERNAME").strip().lower()
+    organizer = db.get_user_by_username(organizer_username) if organizer_username else None
+    projects = db.list_projects()
+    if not projects:
+        return
+    project = next((item for item in projects if item["name"] == "Campus Hackathon 2026"), projects[0])
+    if organizer:
+        with db.connection() as conn:
+            conn.execute("UPDATE projects SET created_by = ? WHERE id = ?",
+                         (organizer["id"], project["id"]))
+
+    if db.get_latest_teams(project["id"]):
+        return
+    students = db.list_student_profiles()
+    problems = db.list_problems(project["id"])
+    if len(students) < 2:
+        return
+    results = form_teams(students, project["team_size"], project["required_roles"],
+                         FormulaScorer(), constraints=db.matching_constraints())
+    plans = plan_projects([result.members for result in results], problems,
+                          favorites=db.favorite_map())
+    db.save_teams(project["id"], [
+        {"member_ids": [member["id"] for member in result.members],
+         "score": result.score, "explanation": result.explanation,
+         "features": result.features, **plan}
+        for result, plan in zip(results, plans)
+    ])
+
+
+_ensure_builtin_demo_state()
 
 
 def login_screen():
