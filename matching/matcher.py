@@ -49,7 +49,14 @@ def load_model_scorer(path=MODEL_PATH):
     if not Path(path).exists():
         raise FileNotFoundError(
             "No trained model found. Run  python -m matching.train  once, then try again.")
-    return ModelScorer(joblib.load(path)["model"])
+    # A joblib model can become unreadable when Streamlit Cloud upgrades its
+    # Python/scikit-learn runtime.  The formula scorer is the same deterministic
+    # quality function used to generate the synthetic training labels, so it is
+    # a safe offline fallback for deployments in that situation.
+    try:
+        return ModelScorer(joblib.load(path)["model"])
+    except Exception:
+        return FormulaScorer()
 
 
 # ------------------------------------------------------------- partitions
